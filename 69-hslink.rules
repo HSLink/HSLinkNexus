@@ -25,6 +25,8 @@ SUBSYSTEM!="usb|tty|hidraw", GOTO="hslink_rules_end"
 
 # HSLinkPro
 ATTRS{idVendor}=="0d28", ATTRS{idProduct}=="0204", ENV{ID_DEBUG_APPLIANCE}="hslink", SYMLINK+="HSLink_%n"
+# ProbeX Lite (USB Bulk)
+SUBSYSTEM=="usb", ATTR{idVendor}=="34b7", ATTR{idProduct}=="8003", ENV{ID_DEBUG_APPLIANCE}="hslink"
 
 # TODO: For compatible with systemd < v258
 ENV{ID_DEBUG_APPLIANCE}=="hslink", TAG+="uaccess"

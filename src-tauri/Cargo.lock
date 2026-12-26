@@ -1773,7 +1773,6 @@ version = "1.0.0"
 dependencies = [
  "futures-lite",
  "hidapi",
- "lazy_static",
  "nusb 0.2.1",
  "probe-rs",
  "serde",

@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import type { Device } from '../devices/manager';
 import { hslink_find_bl } from '../backend/find_bl.ts';
-import { hslink_write, hslink_write_wait_rsp } from '../backend/hslink_backend.ts';
+import { cherryClient } from '../backend/hslink_backend.ts';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useDeviceStore } from '../stores/deviceStore.ts';
@@ -8,29 +9,27 @@ import * as dialog from '@tauri-apps/plugin-dialog';
 import * as shell from '@tauri-apps/plugin-shell';
 import * as fs from '@tauri-apps/plugin-fs';
 import { copy_file } from '../backend/copy_file.ts';
-import { Base64 } from 'js-base64';
-import { CRC32 } from '../utils/crc32.ts';
+import { join } from '@tauri-apps/api/path';
 
 const deviceStore = useDeviceStore();
 const { connected } = storeToRefs(deviceStore);
 
-const { sw_ver, bl_ver } = storeToRefs(deviceStore);
+const { device } = defineProps<{ device: Device }>();
+const client = cherryClient(device.id);
+const sw_ver = device.info?.version;
+const bl_ver = device.info?.bootloader;
+const error = ref('');
 
 const AppFwPath = ref('');
 const BootloaderFwPath = ref('');
-const bootloaderPath = ref('');
-
-async function find_bl() {
-  let res = await hslink_find_bl();
-  console.log(res);
-}
+const bootloaderPath = ref<string | null>(null);
 
 async function EntryBL() {
-  await hslink_write(
-    JSON.stringify({
-      name: 'entry_hslink_bl',
-    }),
-  );
+  try {
+    await client.enterBootloader();
+  } catch (e) {
+    error.value = String(e);
+  }
 }
 
 async function SelectAppFw() {
@@ -74,87 +73,37 @@ async function DownloadFw() {
 }
 
 async function UpgradeApp() {
-  if (!AppFwPath.value.endsWith('.uf2')) {
+  if (!bootloaderPath.value || !AppFwPath.value.endsWith('.uf2')) {
     console.log('file not uf2');
     return;
   }
-  console.log(`copy file from ${AppFwPath.value} to ${bootloaderPath.value}`);
-  // await fs.copyFile(fileSelectedPath.value, bootloaderPath.value);
-  await copy_file(AppFwPath.value, bootloaderPath.value + 'HSLink-Pro.uf2');
+  try {
+    await copy_file(AppFwPath.value, await join(bootloaderPath.value, 'HSLink-Pro.uf2'));
+  } catch (e) {
+    error.value = String(e);
+  }
 }
 
+const writing = ref(false);
 async function UpgradeBootloader() {
-  {
-    let msg = {
-      name: 'erase_bl_b',
-    };
-    console.log(msg);
-    let res = await hslink_write_wait_rsp(JSON.stringify(msg), 1000);
-    console.log(`erase_bl_b: ${res}`);
-  }
-
-  let file = await fs.readFile(BootloaderFwPath.value);
-
-  // 四字节对齐
-  if (file.length % 4 != 0) {
-    let new_file = new Uint8Array(file.length + (4 - (file.length % 4)));
-    new_file.set(file);
-    file = new_file;
-  }
-
-  let file_length = file.length;
-  let crc32_calc = CRC32(file, file_length);
-  console.log('crc32 calc', crc32_calc);
-
-  // 以512字节转为bin数组
-  let file_array: Array<Uint8Array> = [];
-  while (file.length > 0) {
-    file_array.push(file.slice(0, 512));
-    file = file.slice(512);
-  }
-  // console.log("file array")
-  // console.log(file_array[0])
-  // console.log(file_array[file_array.length - 1])
-
-  for (let i = 0; i < file_array.length; i++) {
-    let msg = {
-      name: 'write_bl_b',
-      addr: 512 * i,
-      len: file_array[i].length,
-      data: Base64.fromUint8Array(file_array[i]),
-    };
-    console.log(msg);
-    let res = await hslink_write_wait_rsp(JSON.stringify(msg), 1000);
-    console.log(`write_bl_b: ${res}`);
-  }
-
-  {
-    let msg = {
-      name: 'upgrade_bl',
-      len: file_length,
-      crc: '0x' + crc32_calc.toString(16),
-    };
-    console.log(msg);
-    let res = await hslink_write_wait_rsp(JSON.stringify(msg), 1000);
-    console.log(`upgrade_bl: ${res}`);
+  if (writing.value || !BootloaderFwPath.value) return;
+  error.value = '';
+  writing.value = true;
+  try {
+    const file = await fs.readFile(BootloaderFwPath.value);
+    await client.writeBootloader(file);
+  } catch (e) {
+    error.value = String(e);
+  } finally {
+    writing.value = false;
   }
 }
 
-let inBootloader = ref(false);
+const inBootloader = computed(() => !!bootloaderPath.value);
 let probe_tmr: ReturnType<typeof setInterval>;
 
 async function probe_bl() {
-  let res = await hslink_find_bl();
-  // console.log("connect", connected.value)
-  // console.log("hslink_find_bl", res)
-  if (res.indexOf('HSLinkError') == -1) {
-    console.log('find bl success');
-    inBootloader.value = true;
-    bootloaderPath.value = res;
-  } else {
-    inBootloader.value = false;
-    // console.log("find bl failed")
-  }
+  bootloaderPath.value = await hslink_find_bl();
 }
 
 onMounted(() => {
@@ -168,9 +117,9 @@ onUnmounted(() => {
 
 // 检查App版本是否满足升级Bootloader的最低要求(2.4.0)
 const isAppVersionSupported = computed(() => {
-  if (!sw_ver.value) return false;
+  if (!sw_ver) return false;
 
-  const versionParts = sw_ver.value.split('.').map(Number);
+  const versionParts = sw_ver.split('.').map(Number);
   const minVersion = [2, 4, 0];
 
   for (let i = 0; i < 3; i++) {
@@ -191,7 +140,8 @@ const isAppVersionSupported = computed(() => {
     </div>
 
     <!-- 未连接设备时的提示 -->
-    <div v-if="!connected" class="flex items-center justify-center h-[70vh]">
+    <div v-if="error" class="alert alert-error">{{ error }}</div>
+    <div v-if="!connected && !inBootloader" class="flex items-center justify-center h-[70vh]">
       <div class="bg-base-200 bg-opacity-80 rounded-xl p-10 shadow-lg text-center max-w-lg">
         <span class="material-icons text-8xl text-primary mb-4">link_off</span>
         <h2 class="text-2xl font-semibold mb-2">{{ $t('device_upgrade.not_connected') }}</h2>
@@ -238,7 +188,7 @@ const isAppVersionSupported = computed(() => {
               </button>
               <button
                 class="btn btn-primary w-full mt-4"
-                :disabled="!isAppVersionSupported"
+                :disabled="writing || !BootloaderFwPath || !isAppVersionSupported"
                 @click="UpgradeBootloader"
               >
                 {{ $t('device_upgrade.bootloader.upgrade') }}

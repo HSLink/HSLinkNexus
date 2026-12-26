@@ -1,8 +1,6 @@
-use crate::hslink_backend::HSLinkError;
+use super::VOLUME_NAME;
 use std::path::Path;
 use std::process::Command;
-
-const VOLUME_NAME: &str = "CHERRYUF2";
 
 /// 尝试在常见的挂载路径查找 CHERRYUF2
 fn find_in_common_paths() -> Option<String> {
@@ -53,17 +51,6 @@ fn find_with_lsblk() -> Option<String> {
     None
 }
 
-pub fn find_bl() -> Result<String, HSLinkError> {
-    // 1. 首先检查常见路径
-    if let Some(path) = find_in_common_paths() {
-        return Ok(path);
-    }
-
-    // 2. 尝试使用 lsblk 命令（可以找到非标准挂载点）
-    if let Some(path) = find_with_lsblk() {
-        return Ok(path);
-    }
-
-    println!("CHERRYUF2 volume not found");
-    Err(HSLinkError::DeviceNotFound)
+pub fn find_bl() -> Option<String> {
+    find_in_common_paths().or_else(find_with_lsblk)
 }

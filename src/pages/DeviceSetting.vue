@@ -1,28 +1,31 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref, computed, watch } from 'vue';
-import { hslink_write_wait_rsp } from '../backend/hslink_backend.ts';
-import { storeToRefs } from 'pinia';
-import { useDeviceStore } from '../stores/deviceStore.ts';
+import type { Device } from '../devices/manager';
+import { onMounted, ref, computed, watch } from 'vue';
+import { cherryClient, type CherrySettings } from '../backend/hslink_backend';
 import { useI18n } from 'vue-i18n';
 
 const { t } = useI18n();
-
-const deviceStore = useDeviceStore();
-const { connected } = storeToRefs(deviceStore);
-const { sn, nickname, model, hw_ver, sw_ver, bl_ver } = storeToRefs(deviceStore);
-const {
-  speed_boost_enable,
-  swd_simulate_mode,
-  jtag_simulate_mode,
-  power_power_on,
-  power_port_on,
-  power_vref_voltage,
-  reset_mode,
-  led_enable,
-  led_brightness,
-  jtag_20pin_compatible,
-  webusb_popup_enable,
-} = storeToRefs(deviceStore);
+const { device } = defineProps<{ device: Device }>();
+const client = cherryClient(device.id);
+const nickname = ref(device.info?.nickname ?? '');
+const settings = ref<CherrySettings>();
+const saving = ref(false);
+const loadError = ref('');
+async function load() {
+  loadError.value = '';
+  try {
+    settings.value = await client.read();
+  } catch (e) {
+    loadError.value = String(e);
+  }
+}
+onMounted(load);
+const power_vref_voltage = computed({
+  get: () => settings.value?.power.vref ?? 0,
+  set: (value: number) => {
+    if (settings.value) settings.value.power.vref = value;
+  },
+});
 
 const show_alert = ref(false);
 const alert_msg = ref('');
@@ -54,7 +57,7 @@ const voltageErrorMsg = ref('');
 
 // 检查是否可以保存设置 - 使用 voltageErrorMsg 判断
 const canSave = computed(() => {
-  return connected.value && !voltageErrorMsg.value; // 如果没有错误信息，则认为有效
+  return !!settings.value && !saving.value && !voltageErrorMsg.value; // 如果没有错误信息，则认为有效
 });
 
 // 当选择预设值时更新电压
@@ -134,95 +137,29 @@ watch(
 
 // 处理复选框的复位模式切换
 function toggleResetMode(mode: string, checked: boolean) {
-  if (checked && !reset_mode.value.includes(mode)) {
-    reset_mode.value.push(mode);
-  } else if (!checked && reset_mode.value.includes(mode)) {
-    const index = reset_mode.value.indexOf(mode);
-    reset_mode.value.splice(index, 1);
-  }
+  const modes = settings.value?.reset;
+  if (!modes || checked === modes.includes(mode)) return;
+  if (checked) modes.push(mode);
+  else modes.splice(modes.indexOf(mode), 1);
 }
 
 async function DownloadSetting() {
-  console.log('download setting');
-  let setting_str = JSON.stringify({
-    name: 'set_nickname',
-    nickname: nickname.value,
-  });
-  console.log(`setting str is ${setting_str}, len is ${setting_str.length}`);
-  let rsp = await hslink_write_wait_rsp(setting_str, 1000);
+  if (!settings.value || !canSave.value) return;
+  saving.value = true;
   try {
-    let rsp_json = JSON.parse(rsp);
-    if (rsp_json['status'] == 'success') {
-      console.log('set nickname success');
-    } else {
-      alert_msg.value = t('device_setting.alert.fail');
-      alert_type.value = 'error';
-      show_alert.value = true;
-      setTimeout(() => {
-        show_alert.value = false;
-      }, 3000);
-      console.log(`set nickname failed: ${rsp}`);
-      return;
-    }
+    await client.save(nickname.value, settings.value);
+    if (device.info) device.info.nickname = nickname.value;
+    alert_type.value = 'success';
+    alert_msg.value = t('device_setting.alert.success');
   } catch (e) {
-    alert_msg.value = t('device_setting.alert.fail');
     alert_type.value = 'error';
+    alert_msg.value = t('device_setting.alert.fail_reason') + String(e);
+  } finally {
+    saving.value = false;
     show_alert.value = true;
     setTimeout(() => {
       show_alert.value = false;
     }, 3000);
-    console.log(`download nickname failed: ${rsp}`);
-    return;
-  }
-
-  setting_str = JSON.stringify({
-    name: 'settings',
-    data: {
-      boost: speed_boost_enable.value,
-      swd_port_mode: swd_simulate_mode.value,
-      jtag_port_mode: jtag_simulate_mode.value,
-      jtag_20pin_compatible: jtag_20pin_compatible.value,
-      power: {
-        power_on: power_power_on.value,
-        port_on: power_port_on.value,
-        vref: power_vref_voltage.value,
-      },
-      reset: reset_mode.value,
-      led: led_enable.value,
-      led_brightness: led_brightness.value,
-      webusb_popup: webusb_popup_enable.value,
-    },
-  });
-  console.log(`setting str is ${setting_str}, len is ${setting_str.length}`);
-  rsp = await hslink_write_wait_rsp(setting_str, 1000);
-
-  try {
-    let rsp_json = JSON.parse(rsp);
-    if (rsp_json['status'] == 'success') {
-      alert_msg.value = t('device_setting.alert.success');
-      alert_type.value = 'success';
-      show_alert.value = true;
-      setTimeout(() => {
-        show_alert.value = false;
-      }, 3000);
-      console.log('set setting success');
-    } else {
-      alert_msg.value = t('device_setting.alert.fail_reason') + rsp_json['message'];
-      alert_type.value = 'error';
-      show_alert.value = true;
-      setTimeout(() => {
-        show_alert.value = false;
-      }, 3000);
-      console.log(`set setting failed: ${rsp}`);
-    }
-  } catch (e) {
-    alert_msg.value = t('device_setting.alert.fail');
-    alert_type.value = 'error';
-    show_alert.value = true;
-    setTimeout(() => {
-      show_alert.value = false;
-    }, 3000);
-    console.log(`download setting failed: ${rsp}`);
   }
 }
 </script>
@@ -230,14 +167,11 @@ async function DownloadSetting() {
 <template>
   <div class="min-h-screen p-6 bg-base-200">
     <h2 class="text-2xl font-bold mb-6">{{ t('device_setting.title') }}</h2>
-
-    <div v-if="!connected" class="alert alert-warning shadow-lg mb-6">
-      <div>
-        <span class="material-icons">warning</span>
-        <span>{{ t('device_setting.connect_warning') }}</span>
-      </div>
+    <div v-if="loadError" class="alert alert-warning">
+      {{ loadError }}
+      <button class="btn btn-sm" @click="load">{{ t('home.refresh') }}</button>
     </div>
-
+    <div v-else-if="!settings" class="loading loading-spinner"></div>
     <div v-else class="space-y-6">
       <!-- 设备信息卡 -->
       <div class="card bg-base-100 shadow-lg">
@@ -279,11 +213,11 @@ async function DownloadSetting() {
                   <input
                     type="checkbox"
                     class="toggle toggle-primary"
-                    :checked="speed_boost_enable"
-                    @change="speed_boost_enable = ($event.target as HTMLInputElement).checked"
+                    :checked="settings.boost"
+                    @change="settings.boost = ($event.target as HTMLInputElement).checked"
                   />
                   <span class="label-text text-sm opacity-70">{{
-                    speed_boost_enable ? t('device_setting.enabled') : t('device_setting.disabled')
+                    settings.boost ? t('device_setting.enabled') : t('device_setting.disabled')
                   }}</span>
                 </div>
               </div>
@@ -306,20 +240,20 @@ async function DownloadSetting() {
                   <button
                     class="btn px-6"
                     :class="{
-                      'btn-primary': swd_simulate_mode === 'spi',
-                      'btn-outline': swd_simulate_mode !== 'spi',
+                      'btn-primary': settings.swd_port_mode === 'spi',
+                      'btn-outline': settings.swd_port_mode !== 'spi',
                     }"
-                    @click="swd_simulate_mode = 'spi'"
+                    @click="settings.swd_port_mode = 'spi'"
                   >
                     {{ t('device_setting.port_mode.spi') }}
                   </button>
                   <button
                     class="btn px-6"
                     :class="{
-                      'btn-primary': swd_simulate_mode === 'gpio',
-                      'btn-outline': swd_simulate_mode !== 'gpio',
+                      'btn-primary': settings.swd_port_mode === 'gpio',
+                      'btn-outline': settings.swd_port_mode !== 'gpio',
                     }"
-                    @click="swd_simulate_mode = 'gpio'"
+                    @click="settings.swd_port_mode = 'gpio'"
                   >
                     {{ t('device_setting.port_mode.gpio') }}
                   </button>
@@ -343,20 +277,20 @@ async function DownloadSetting() {
                   <button
                     class="btn px-6"
                     :class="{
-                      'btn-primary': jtag_simulate_mode === 'spi',
-                      'btn-outline': jtag_simulate_mode !== 'spi',
+                      'btn-primary': settings.jtag_port_mode === 'spi',
+                      'btn-outline': settings.jtag_port_mode !== 'spi',
                     }"
-                    @click="jtag_simulate_mode = 'spi'"
+                    @click="settings.jtag_port_mode = 'spi'"
                   >
                     {{ t('device_setting.port_mode.spi') }}
                   </button>
                   <button
                     class="btn px-6"
                     :class="{
-                      'btn-primary': jtag_simulate_mode === 'gpio',
-                      'btn-outline': jtag_simulate_mode !== 'gpio',
+                      'btn-primary': settings.jtag_port_mode === 'gpio',
+                      'btn-outline': settings.jtag_port_mode !== 'gpio',
                     }"
-                    @click="jtag_simulate_mode = 'gpio'"
+                    @click="settings.jtag_port_mode = 'gpio'"
                   >
                     {{ t('device_setting.port_mode.gpio') }}
                   </button>
@@ -386,11 +320,15 @@ async function DownloadSetting() {
                 <input
                   type="checkbox"
                   class="toggle toggle-primary"
-                  :checked="jtag_20pin_compatible"
-                  @change="jtag_20pin_compatible = ($event.target as HTMLInputElement).checked"
+                  :checked="settings.jtag_20pin_compatible"
+                  @change="
+                    settings.jtag_20pin_compatible = ($event.target as HTMLInputElement).checked
+                  "
                 />
                 <span class="label-text text-sm opacity-70">{{
-                  jtag_20pin_compatible ? t('device_setting.enabled') : t('device_setting.disabled')
+                  settings.jtag_20pin_compatible
+                    ? t('device_setting.enabled')
+                    : t('device_setting.disabled')
                 }}</span>
               </div>
             </div>
@@ -404,11 +342,11 @@ async function DownloadSetting() {
                 <input
                   type="checkbox"
                   class="toggle toggle-primary"
-                  :checked="webusb_popup_enable"
-                  @change="webusb_popup_enable = ($event.target as HTMLInputElement).checked"
+                  :checked="settings.webusb_popup"
+                  @change="settings.webusb_popup = ($event.target as HTMLInputElement).checked"
                 />
                 <span class="label-text text-sm opacity-70">{{
-                  webusb_popup_enable ? t('device_setting.enabled') : t('device_setting.disabled')
+                  settings.webusb_popup ? t('device_setting.enabled') : t('device_setting.disabled')
                 }}</span>
               </div>
             </div>
@@ -434,11 +372,13 @@ async function DownloadSetting() {
                   <input
                     type="checkbox"
                     class="toggle toggle-primary"
-                    :checked="power_power_on"
-                    @change="power_power_on = ($event.target as HTMLInputElement).checked"
+                    :checked="settings.power.power_on"
+                    @change="settings.power.power_on = ($event.target as HTMLInputElement).checked"
                   />
                   <span class="label-text text-sm opacity-70">{{
-                    power_power_on ? t('device_setting.enabled') : t('device_setting.disabled')
+                    settings.power.power_on
+                      ? t('device_setting.enabled')
+                      : t('device_setting.disabled')
                   }}</span>
                 </div>
               </div>
@@ -454,11 +394,13 @@ async function DownloadSetting() {
                   <input
                     type="checkbox"
                     class="toggle toggle-primary"
-                    :checked="power_port_on"
-                    @change="power_port_on = ($event.target as HTMLInputElement).checked"
+                    :checked="settings.power.port_on"
+                    @change="settings.power.port_on = ($event.target as HTMLInputElement).checked"
                   />
                   <span class="label-text text-sm opacity-70">{{
-                    power_port_on ? t('device_setting.enabled') : t('device_setting.disabled')
+                    settings.power.port_on
+                      ? t('device_setting.enabled')
+                      : t('device_setting.disabled')
                   }}</span>
                 </div>
               </div>
@@ -630,14 +572,14 @@ async function DownloadSetting() {
                 <label
                   class="flex items-center gap-2 p-3 bg-base-100 rounded-lg cursor-pointer border-2 transition-all hover:bg-base-300"
                   :class="{
-                    'border-primary': reset_mode.includes('nrst'),
-                    'border-transparent': !reset_mode.includes('nrst'),
+                    'border-primary': settings.reset.includes('nrst'),
+                    'border-transparent': !settings.reset.includes('nrst'),
                   }"
                 >
                   <input
                     type="checkbox"
                     class="checkbox checkbox-primary"
-                    :checked="reset_mode.includes('nrst')"
+                    :checked="settings.reset.includes('nrst')"
                     @change="toggleResetMode('nrst', ($event.target as HTMLInputElement).checked)"
                   />
                   <div>
@@ -650,14 +592,14 @@ async function DownloadSetting() {
                 <label
                   class="flex items-center gap-2 p-3 bg-base-100 rounded-lg cursor-pointer border-2 transition-all hover:bg-base-300"
                   :class="{
-                    'border-primary': reset_mode.includes('por'),
-                    'border-transparent': !reset_mode.includes('por'),
+                    'border-primary': settings.reset.includes('por'),
+                    'border-transparent': !settings.reset.includes('por'),
                   }"
                 >
                   <input
                     type="checkbox"
                     class="checkbox checkbox-primary"
-                    :checked="reset_mode.includes('por')"
+                    :checked="settings.reset.includes('por')"
                     @change="toggleResetMode('por', ($event.target as HTMLInputElement).checked)"
                   />
                   <div>
@@ -670,14 +612,14 @@ async function DownloadSetting() {
                 <label
                   class="flex items-center gap-2 p-3 bg-base-100 rounded-lg cursor-pointer border-2 transition-all hover:bg-base-300"
                   :class="{
-                    'border-primary': reset_mode.includes('arm_swd_soft'),
-                    'border-transparent': !reset_mode.includes('arm_swd_soft'),
+                    'border-primary': settings.reset.includes('arm_swd_soft'),
+                    'border-transparent': !settings.reset.includes('arm_swd_soft'),
                   }"
                 >
                   <input
                     type="checkbox"
                     class="checkbox checkbox-primary"
-                    :checked="reset_mode.includes('arm_swd_soft')"
+                    :checked="settings.reset.includes('arm_swd_soft')"
                     @change="
                       toggleResetMode('arm_swd_soft', ($event.target as HTMLInputElement).checked)
                     "
@@ -712,11 +654,11 @@ async function DownloadSetting() {
                   <input
                     type="checkbox"
                     class="toggle toggle-primary"
-                    :checked="led_enable"
-                    @change="led_enable = ($event.target as HTMLInputElement).checked"
+                    :checked="settings.led"
+                    @change="settings.led = ($event.target as HTMLInputElement).checked"
                   />
                   <span class="label-text text-sm opacity-70">{{
-                    led_enable ? t('device_setting.enabled') : t('device_setting.disabled')
+                    settings.led ? t('device_setting.enabled') : t('device_setting.disabled')
                   }}</span>
                 </div>
               </div>
@@ -725,7 +667,7 @@ async function DownloadSetting() {
 
             <div class="led-brightness-container">
               <transition name="slide-fade">
-                <div v-if="led_enable" class="form-control mt-4 led-brightness-content">
+                <div v-if="settings.led" class="form-control mt-4 led-brightness-content">
                   <label class="label">
                     <span class="label-text text-lg font-medium">{{
                       t('device_setting.led_brightness')
@@ -735,7 +677,7 @@ async function DownloadSetting() {
                     type="range"
                     min="1"
                     max="100"
-                    v-model.number="led_brightness"
+                    v-model.number="settings.led_brightness"
                     class="range range-primary"
                     step="1"
                   />
@@ -751,7 +693,7 @@ async function DownloadSetting() {
                       <span class="text-sm opacity-70"
                         >{{ t('device_setting.current_brightness') }}:</span
                       >
-                      <div class="badge badge-primary p-3">{{ led_brightness }}%</div>
+                      <div class="badge badge-primary p-3">{{ settings.led_brightness }}%</div>
                     </div>
                   </div>
                   <p class="text-xs mt-3 opacity-70">

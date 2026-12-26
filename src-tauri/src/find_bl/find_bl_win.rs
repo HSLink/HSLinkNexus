@@ -1,10 +1,8 @@
-use crate::hslink_backend;
+use super::VOLUME_NAME;
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::ptr;
 use winapi::um::fileapi::{GetLogicalDriveStringsW, GetVolumeInformationW};
-
-const VOLUME_NAME: &str = "CHERRYUF2";
 
 /// 获取所有盘符
 fn get_logical_drives() -> Vec<String> {
@@ -53,16 +51,8 @@ fn get_volume_label(drive: &str) -> Option<String> {
     }
 }
 
-pub fn find_bl() -> Result<String, hslink_backend::HSLinkError> {
-    for drive in get_logical_drives() {
-        if let Some(label) = get_volume_label(&drive) {
-            if label == VOLUME_NAME {
-                println!("Found CHERRYUF2 drive: {}", drive);
-                return Ok(drive);
-            }
-        }
-    }
-
-    println!("CHERRYUF2 drive not found");
-    Err(hslink_backend::HSLinkError::DeviceNotFound)
+pub fn find_bl() -> Option<String> {
+    get_logical_drives()
+        .into_iter()
+        .find(|drive| get_volume_label(drive).as_deref() == Some(VOLUME_NAME))
 }

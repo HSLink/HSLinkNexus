@@ -1,6 +1,29 @@
 # HSLink Nexus
 
-HSLink Nexus is a simple tool that allows you to config HSLink.
+HSLink Nexus manages HSLink devices running CherryDAP or ProbeX firmware.
+
+## Device support
+
+- CherryDAP uses HID. Select a device to configure it or use its firmware tools.
+- ProbeX uses USB Bulk. HSLink Pro devices are identified by the board profile after the protocol handshake. The app connects to the first newly discovered ProbeX device when no device is selected. The initial handshake may interrupt debugging or sampling. Refreshing the same device list reuses the existing session.
+- ProbeX settings depend on firmware capabilities. The upgrade page only enters CherryUF2. Copy a compatible UF2 application to the mounted drive manually.
+
+## Device integration
+
+The frontend registers transport adapters, auto-connect policy and pages in [catalog.ts](src/devices/catalog.ts). [DeviceManager](src/devices/manager.ts) serializes discovery and selection. Adapters in [src/backend](src/backend) bind operations to a device ID and handle configuration workflows, including reconnects and readback. Rust exposes device operations through Tauri and owns the USB handles, framing and validation.
+
+Run frontend device tests with Node.js 22.18+ and Rust tests with Cargo.
+
+```sh
+node --test tests/devices.test.mjs
+cargo test --manifest-path src-tauri/Cargo.toml --lib
+```
+
+The optional `dual_device` test requires one idle CherryDAP device and one idle ProbeX HSLink Pro. Close other apps using their USB interfaces before running it.
+
+```sh
+cargo test --manifest-path src-tauri/Cargo.toml --lib dual_device -- --ignored
+```
 
 ## Road map
 
@@ -17,7 +40,7 @@ HSLink Nexus is a simple tool that allows you to config HSLink.
 
 ## Linux udev rules
 
-If you are using a repository-compiled deb or rpm package, you need to install 99-hslink.rules manually.
+If you are using a repository-compiled deb or rpm package, you need to install 69-hslink.rules manually.
 
 ```bash
 cd /usr/lib/hslink-nexus

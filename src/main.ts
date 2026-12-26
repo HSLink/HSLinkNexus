@@ -1,4 +1,5 @@
 import { createApp } from 'vue';
+import { listen } from '@tauri-apps/api/event';
 import App from './App.vue';
 import router from './router.ts';
 import { createPinia } from 'pinia';
@@ -26,12 +27,10 @@ async function initApp() {
   // 2. 设置语言
   await setupI18n();
 
-  // 3. 初始化设备状态
-  const deviceStore = useDeviceStore();
-  deviceStore.resetDeviceInfo();
-
-  // 4. 挂载应用
+  const devices = useDeviceStore();
   app.mount('#app');
+  await listen('hslink-device-changed', () => devices.refresh());
+  await devices.refresh();
 }
 
 // 启动应用
