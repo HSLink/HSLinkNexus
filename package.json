@@ -1,8 +1,8 @@
 {
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
-    "@tauri-apps/plugin-dialog": "~2.2.2",
-    "@tauri-apps/plugin-fs": "~2.2.1",
+    "@tauri-apps/plugin-dialog": "~2.9.0",
+    "@tauri-apps/plugin-fs": "~2.8.0",
     "@tauri-apps/plugin-opener": "^2.7.3",
     "@tauri-apps/plugin-os": "~2.4.0",
     "@tauri-apps/plugin-shell": "~2.6.0",
